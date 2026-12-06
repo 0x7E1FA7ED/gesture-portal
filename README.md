@@ -4,7 +4,7 @@ Frame a live camera filter with two L-shaped hands. Try manga, color comic, and 
 
 [Live demo](https://www.legoliu.me/lab/gesture-portal/)
 
-![Gesture Portal preview](./cover.png)
+![Gesture Portal preview](./video-loop.gif)
 
 ## Run locally
 
