@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>Gesture Portal | Lego Liu</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        color: #e5f0f5;
+        background: #0a1018;
+      }
+      body {
+        margin: 0;
+      }
+      main {
+        width: min(1040px, calc(100% - 32px));
+        margin: 28px auto;
+      }
+      a {
+        color: #a5fae8;
+        text-underline-offset: 4px;
+      }
+      header,
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+      }
+      header {
+        justify-content: space-between;
+        margin-top: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(28px, 5vw, 48px);
+        letter-spacing: -0.045em;
+      }
+      button,
+      select {
+        font: inherit;
+        color: #e5f0f5;
+        background: #192833;
+        border: 1px solid #3c5261;
+        border-radius: 7px;
+        min-height: 42px;
+        padding: 8px 14px;
+        cursor: pointer;
+      }
+      #camera {
+        background: #a5fae8;
+        color: #132927;
+        border-color: transparent;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      a:focus-visible {
+        outline: 2px solid white;
+        outline-offset: 3px;
+      }
+      canvas,
+      #preview img {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin: 16px auto 0;
+        background: #080d14;
+        border-radius: 10px;
+        outline: 1px solid #334552;
+      }
+      [hidden] {
+        display: none;
+      }
+      canvas[data-portrait] {
+        max-width: 44svh;
+      }
+      p {
+        color: #aabac6;
+        margin: 10px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a id="back" href="https://www.legoliu.me/lab/#gesture-portal">← Back to Lab</a>
+      <header>
+        <h1 id="title">Gesture Portal</h1>
+        <div class="controls">
+          <select id="window-style" aria-label="Window style">
+            <option value="manga" selected>Black-and-white manga</option>
+            <option value="comic">Red filter</option>
+            <option value="cyber">Cyber scan</option>
+          </select>
+          <button id="orientation" type="button" hidden>Switch to portrait</button>
+          <button id="camera" type="button" aria-pressed="false">
+            Enable camera
+          </button>
+        </div>
+      </header>
+      <picture id="preview">
+        <source
+          media="(prefers-reduced-motion: reduce)"
+          srcset="./cover.png"
+        />
+        <img
+          width="864"
+          height="486"
+          src="./video-loop.gif"
+          alt="Two hands demonstrating the Gesture Portal filter"
+        />
+      </picture>
+      <canvas
+        hidden
+        width="800"
+        height="450"
+        aria-label="Live camera with a hand-controlled filter"
+      ></canvas>
+      <p id="status" role="status">
+        Turn on the camera and make an L with each hand to open the window.
+      </p>
+      <p>
+        <a id="alternative" href="https://www.legoliu.me/lab/liquid-canvas/"
+          >Try Liquid Canvas without a camera →</a
+        >
+      </p>
+    </main>
+    <script>
+      "use strict";
+      const select = id => document.getElementById(id);
+      const canvas = document.querySelector("canvas");
+      const preview = select("preview");
+      const display = canvas.getContext("2d");
+      const camera = select("camera");
+      const orientation = select("orientation");
+      const status = select("status");
+      const styleControl = select("window-style");
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      const snapshot = document.createElement("canvas");
+      const source = snapshot.getContext("2d", { willReadFrequently: true });
+      const cdn =
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
+      const model =
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+      let chinese = false;
+      try {
+        chinese = localStorage.getItem("legoliu-language") === "zh-CN";
+      } catch {}
+      const words = {
+        title: ["Gesture Portal", "赛博透视窗"],
+        back: ["← Back to Lab", "← 返回实验室"],
+        style: ["Window style", "窗口风格"],
+        manga: ["Black-and-white manga", "黑白日漫"],
+        comic: ["Red filter", "红色滤镜"],
+        cyber: ["Cyber scan", "赛博扫描"],
+        portrait: ["Switch to portrait", "切换竖屏"],
+        landscape: ["Switch to landscape", "切换横屏"],
+        enable: ["Enable camera", "开启摄像头"],
+        disable: ["Turn off camera", "关闭摄像头"],
+        cancel: ["Cancel", "取消开启"],
+        canvas: [
+          "Live camera with a hand-controlled filter",
+          "实时摄像头与双手滤镜",
+        ],
+        preview: [
+          "Two hands demonstrating the Gesture Portal filter",
+          "双手演示赛博透视窗的滤镜效果",
+        ],
+        alternative: [
+          "Try Liquid Canvas without a camera →",
+          "无需摄像头，试试液态画布 →",
+        ],
+        idle: [
+          "Preview the effect above. To try it live, enable the camera and make an L with each hand.",
+          "上方是滤镜效果演示。想亲自试试，可以开启摄像头，双手各比一个 L。",
+        ],
+        guide: [
+          "Keep both index fingers and thumbs in frame.",
+          "让两只手的拇指尖和食指尖都入镜。",
+        ],
+        active: [
+          "Move, stretch, or tilt your hands.",
+          "窗口已开启。可以移动、拉伸或倾斜双手。",
+        ],
+        off: ["Camera off.", "摄像头已关闭。"],
+        waiting: ["Waiting for camera permission…", "等待摄像头授权…"],
+        loading: [
+          "Camera on. Loading hand tracking…",
+          "实时画面已开启，正在联网加载手势识别…",
+        ],
+        denied: [
+          "Allow camera access and try again.",
+          "请允许摄像头访问后重试。",
+        ],
+        missing: [
+          "No camera was found. You can still watch the demo.",
+          "未找到摄像头，仍可观看上方演示。",
+        ],
+        unavailable: ["The camera could not start.", "无法开启摄像头。"],
+        disconnected: ["Camera disconnected.", "摄像头已断开。"],
+        failed: [
+          "Hand tracking stopped. Turn the camera off and back on to retry.",
+          "手势追踪中断。可以关闭摄像头后重新开启。",
+        ],
+        model: [
+          "The model failed to load. Check your connection and try again.",
+          "手势模型加载失败。实时画面仍在显示，检查网络后可重新开启。",
+        ],
+      };
+      const label = key => words[key][Number(chinese)];
+      document.documentElement.lang = chinese ? "zh-CN" : "en";
+      document.title = label("title") + " | Lego Liu";
+      for (const key of ["title", "back", "alternative"])
+        select(key).textContent = label(key);
+      canvas.setAttribute("aria-label", label("canvas"));
+      preview.querySelector("img").alt = label("preview");
+      orientation.textContent = label("portrait");
+      camera.textContent = label("enable");
+      styleControl.setAttribute("aria-label", label("style"));
+      for (const option of styleControl.options)
+        option.textContent = label(option.value);
+
+      let portrait = false,
+        running = false,
+        session = 0;
+      let stream, detector, modelPromise, animation;
+      let lastVideoTime = -1,
+        lastDraw = -Infinity;
+      function say(key) {
+        const value = label(key);
+        if (status.textContent !== value) status.textContent = value;
+      }
+      say("idle");
+
+      styleControl.addEventListener("change", () => {
+        lastVideoTime = -1;
+        lastDraw = -Infinity;
+      });
+
+      orientation.addEventListener("click", () => {
+        portrait = !portrait;
+        canvas.width = portrait ? 450 : 800;
+        canvas.height = portrait ? 800 : 450;
+        canvas.toggleAttribute("data-portrait", portrait);
+        orientation.textContent = label(portrait ? "landscape" : "portrait");
+        lastVideoTime = -1;
+        lastDraw = -Infinity;
+      });
+      function loadDetector() {
+        modelPromise ??= (async () => {
+          const { FilesetResolver, HandLandmarker } = await import(
+            cdn + "/vision_bundle.mjs"
+          );
+          const files = await FilesetResolver.forVisionTasks(cdn + "/wasm");
+          return HandLandmarker.createFromOptions(files, {
+            baseOptions: { modelAssetPath: model, delegate: "CPU" },
+            runningMode: "VIDEO",
+            numHands: 2,
+          });
+        })().catch(error => {
+          modelPromise = null;
+          throw error;
+        });
+        return modelPromise;
+      }
+
+      function fingertips(hands, width, height) {
+        if (hands.length !== 2) return null;
+        const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+        const points = [];
+        for (const hand of hands) {
+          const point = i => ({ x: hand[i].x * width, y: hand[i].y * height });
+          const thumb = point(4),
+            index = point(8),
+            base = point(5),
+            joint = point(6);
+          const reach = distance(base, index);
+          if (
+            distance(thumb, index) < Math.max(width * 0.017, reach * 0.58) ||
+            reach < 0.78 * (distance(base, joint) + distance(joint, index))
+          )
+            return null;
+          points.push(thumb, index);
+        }
+        const x = points.reduce((sum, p) => sum + p.x, 0) / 4,
+          y = points.reduce((sum, p) => sum + p.y, 0) / 4;
+        points.sort(
+          (a, b) => Math.atan2(a.y - y, a.x - x) - Math.atan2(b.y - y, b.x - x)
+        );
+        for (let i = 0; i < 4; i++) {
+          const a = points[i],
+            b = points[(i + 1) % 4],
+            c = points[(i + 2) % 4];
+          const turn = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+          if (turn < width * height * 0.0005) return null;
+        }
+        return points;
+      }
+      const frameColors = {
+        manga: "#f8f6ee",
+        comic: "#ff686c",
+        cyber: "#a5fae8",
+      };
+      const clamp01 = value => Math.max(0, Math.min(1, value));
+      let lightBuffer = new Float32Array(0);
+      let toneBuffer = new Float32Array(0);
+
+      function applyStyle(
+        rgba,
+        w,
+        h,
+        left,
+        top,
+        time,
+        style,
+        frameWidth,
+        frameHeight
+      ) {
+        const size = w * h;
+        if (lightBuffer.length < size) lightBuffer = new Float32Array(size);
+        if (style !== "cyber" && toneBuffer.length < size)
+          toneBuffer = new Float32Array(size);
+        const light = lightBuffer;
+        const tone = toneBuffer;
+        for (let i = 0; i < size; i++) {
+          const j = i * 4;
+          light[i] =
+            (0.2126 * rgba[j] + 0.7152 * rgba[j + 1] + 0.0722 * rgba[j + 2]) /
+            255;
+        }
+
+        if (style !== "cyber") {
+          // Blur luminance just enough to suppress camera noise and fine textures.
+          tone.set(light.subarray(0, size));
+          for (let y = 1; y < h - 1; y++) {
+            for (let x = 1; x < w - 1; x++) {
+              const i = y * w + x;
+              tone[i] =
+                (4 * light[i] +
+                  light[i - 1] +
+                  light[i + 1] +
+                  light[i - w] +
+                  light[i + w]) /
+                8;
+            }
+          }
+        }
+
+        for (let y = 0; y < h; y++) {
+          const scan =
+            style === "cyber"
+              ? 4 * (1 + Math.sin((top + y) * 1.5 - time * 0.007))
+              : 0;
+          for (let x = 0; x < w; x++) {
+            const i = y * w + x,
+              j = i * 4;
+            const interior = x > 0 && x < w - 1 && y > 0 && y < h - 1;
+
+            if (style === "cyber") {
+              const shade = Math.round(Math.pow(light[i], 0.8) * 9) / 9;
+              const aqua = Math.min(1, shade * 1.65),
+                gold = Math.max(0, (shade - 0.44) / 0.56);
+              const edge = interior
+                ? Math.min(
+                    1,
+                    Math.hypot(
+                      light[i + 1] - light[i - 1],
+                      light[i + w] - light[i - w]
+                    ) * 3
+                  )
+                : 0;
+              rgba[j] = 9 + 12 * aqua + 225 * gold + 49 * edge;
+              rgba[j + 1] = 21 + 135 * aqua + 27 * gold + 85 * edge + scan;
+              rgba[j + 2] = 35 + 142 * aqua - 101 * gold + 78 * edge + scan;
+              continue;
+            }
+
+            const value = tone[i];
+            const gradient = interior
+              ? Math.hypot(tone[i + 1] - tone[i - 1], tone[i + w] - tone[i - w])
+              : 0;
+            const centerDistance = Math.hypot(
+              (left + x) / frameWidth - 0.5,
+              (top + y) / frameHeight - 0.46
+            );
+            const edge = clamp01(
+              (gradient - (0.045 + 0.13 * centerDistance)) / 0.22
+            );
+            if (style === "manga") {
+              const paper =
+                value > 0.76
+                  ? 252
+                  : value > 0.58
+                    ? 244
+                    : value > 0.4
+                      ? 227
+                      : value > 0.25
+                        ? 200
+                        : value > 0.13
+                          ? 151
+                          : 36;
+              const dark = clamp01((0.76 - value) / 0.66);
+              // Anchor the dot pattern to the camera frame so it does not slide with the window.
+              const dx = (((left + x) % 5) + 0.5) / 5 - 0.5;
+              const dy = (((top + y) % 5) + 0.5) / 5 - 0.5;
+              const inkDot = clamp01(
+                (0.11 + 0.4 * dark - Math.hypot(dx, dy)) * 14
+              );
+              const screened = paper - inkDot * dark * 148;
+              const ink = edge * edge;
+              const gray = screened + (19 - screened) * ink;
+              rgba[j] = rgba[j + 1] = rgba[j + 2] = gray;
+            } else {
+              const band = Math.round(value * 6) / 6;
+              const highlight = clamp01((band - 0.64) / 0.36);
+              const outline = edge * edge * 0.92;
+              const fill = 1 - outline;
+              rgba[j] = (39 + band * 216) * fill + 21 * outline;
+              rgba[j + 1] = (5 + band * 35 + highlight * 125) * fill + 5 * outline;
+              rgba[j + 2] = (15 + band * 42 + highlight * 106) * fill + 10 * outline;
+            }
+          }
+        }
+      }
+
+      function paintWindow(points, time) {
+        const left = Math.max(
+          0,
+          Math.floor(Math.min(...points.map(p => p.x))) - 2
+        );
+        const top = Math.max(
+          0,
+          Math.floor(Math.min(...points.map(p => p.y))) - 2
+        );
+        const right = Math.min(
+          snapshot.width,
+          Math.ceil(Math.max(...points.map(p => p.x))) + 2
+        );
+        const bottom = Math.min(
+          snapshot.height,
+          Math.ceil(Math.max(...points.map(p => p.y))) + 2
+        );
+        const w = right - left,
+          h = bottom - top;
+        if (w < 3 || h < 3) return;
+
+        const image = source.getImageData(left, top, w, h);
+        const style = styleControl.value;
+        applyStyle(
+          image.data,
+          w,
+          h,
+          left,
+          top,
+          time,
+          style,
+          snapshot.width,
+          snapshot.height
+        );
+        source.putImageData(image, left, top);
+        display.save();
+        display.beginPath();
+        display.moveTo(points[0].x, points[0].y);
+        for (const point of points.slice(1)) display.lineTo(point.x, point.y);
+        display.closePath();
+        display.clip();
+        display.drawImage(snapshot, left, top, w, h, left, top, w, h);
+        display.strokeStyle = frameColors[style];
+        display.lineWidth = 2;
+        display.stroke();
+        display.restore();
+      }
+
+      function tick(time) {
+        if (!running) return;
+        animation = requestAnimationFrame(tick);
+        if (
+          video.readyState < 2 ||
+          !video.videoWidth ||
+          !video.videoHeight ||
+          video.currentTime === lastVideoTime ||
+          time - lastDraw < 32
+        )
+          return;
+        lastVideoTime = video.currentTime;
+        lastDraw = time;
+        const samplingScale = Math.min(
+          1,
+          800 / Math.max(video.videoWidth, video.videoHeight)
+        );
+        const iw = Math.max(1, Math.round(video.videoWidth * samplingScale));
+        const ih = Math.max(1, Math.round(video.videoHeight * samplingScale));
+        if (snapshot.width !== iw || snapshot.height !== ih) {
+          snapshot.width = iw;
+          snapshot.height = ih;
+        }
+        source.drawImage(video, 0, 0, iw, ih);
+        const w = canvas.width,
+          h = canvas.height;
+        const scale = Math.max(w / iw, h / ih);
+        const x = (w - iw * scale) / 2,
+          y = (h - ih * scale) / 2;
+        // The camera image and its hand-tracked overlay share one crop and mirror.
+        display.setTransform(-scale, 0, 0, scale, w - x, y);
+        display.drawImage(snapshot, 0, 0);
+        if (!detector) return;
+        try {
+          const quad = fingertips(
+            detector.detectForVideo(snapshot, time).landmarks,
+            iw,
+            ih
+          );
+          if (quad) paintWindow(quad, time);
+          say(quad ? "active" : "guide");
+        } catch (error) {
+          console.error(error);
+          detector.close();
+          detector = null;
+          modelPromise = null;
+          say("failed");
+        }
+      }
+      function stop(key = "off") {
+        session++;
+        running = false;
+        cancelAnimationFrame(animation);
+        stream?.getTracks().forEach(track => track.stop());
+        stream = null;
+        video.srcObject = null;
+        display.setTransform(1, 0, 0, 1, 0, 0);
+        display.clearRect(0, 0, canvas.width, canvas.height);
+        camera.textContent = label("enable");
+        camera.setAttribute("aria-pressed", "false");
+        canvas.hidden = true;
+        orientation.hidden = true;
+        preview.hidden = false;
+        say(key);
+      }
+      async function start() {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          say("unavailable");
+          return;
+        }
+        const id = ++session;
+        running = true;
+        camera.textContent = label("cancel");
+        say("waiting");
+        try {
+          const next = await navigator.mediaDevices.getUserMedia({
+            video: {
+              facingMode: "user",
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+            },
+            audio: false,
+          });
+          if (id !== session) {
+            next.getTracks().forEach(track => track.stop());
+            return;
+          }
+          stream = next;
+          next.getVideoTracks()[0].addEventListener("ended", () => {
+            if (id === session) stop("disconnected");
+          });
+          video.srcObject = next;
+          await video.play();
+          if (id !== session) return;
+        } catch (error) {
+          if (id === session)
+            stop(
+              error.name === "NotAllowedError"
+                ? "denied"
+                : error.name === "NotFoundError"
+                  ? "missing"
+                  : "unavailable"
+            );
+          return;
+        }
+        preview.hidden = true;
+        canvas.hidden = false;
+        orientation.hidden = false;
+        camera.textContent = label("disable");
+        camera.setAttribute("aria-pressed", "true");
+        lastVideoTime = -1;
+        lastDraw = -Infinity;
+        animation = requestAnimationFrame(tick);
+        if (detector) return;
+        say("loading");
+        try {
+          const ready = await loadDetector();
+          if (id === session) detector = ready;
+        } catch (error) {
+          console.error(error);
+          if (id === session) say("model");
+        }
+      }
+      camera.addEventListener("click", () => {
+        if (running) stop();
+        else start();
+      });
+      window.addEventListener("pagehide", () => stop());
+    </script>
+  </body>
+</html>
